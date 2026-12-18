@@ -1,0 +1,6 @@
+{
+  "name": "Noor Friperie",
+  "description": "Votre friperie en ligne, simple et sûre. Trouvez votre pièce et commandez en un clic.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
