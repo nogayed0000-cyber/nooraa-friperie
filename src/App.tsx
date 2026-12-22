@@ -178,13 +178,15 @@ function SnapchatIcon() {
   );
 }
 
+function isAdminRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  const hash = window.location.hash.replace(/\/+$/, '').toLowerCase();
+  return path === '/admis' || path === '/admin' || hash === '#admis' || hash === '#admin';
+}
+
 export default function App() {
-  const [page, setPage] = useState<AppPage>(() => {
-    if (typeof window === 'undefined') return 'home';
-    return window.location.pathname === '/admin' || window.location.hash === '#admin'
-      ? 'admin'
-      : 'home';
-  });
+  const [page, setPage] = useState<AppPage>(() => (isAdminRoute() ? 'admin' : 'home'));
   const [previousPage, setPreviousPage] = useState<'home' | 'catalogue'>('catalogue');
   const [activeCategory, setActiveCategory] = useState<Category | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -286,20 +288,27 @@ export default function App() {
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
-  const openAdminPage = () => {
-    setPage('admin');
-    setMenuOpen(false);
-    setCartOpen(false);
-    if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', '#admin');
-    }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncRoute = () => {
+      if (isAdminRoute()) {
+        setPage('admin');
+      } else {
+        setPage((prev) => (prev === 'admin' ? 'home' : prev));
+      }
+    };
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
 
   const leaveAdminToStore = () => {
     setPage('home');
     if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', window.location.pathname === '/admin' ? '/' : window.location.pathname);
+      window.history.pushState(null, '', '/');
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -884,17 +893,10 @@ export default function App() {
             </div>
           </div>
 
-          <div className="mt-8 sm:mt-10 border-t border-[#C49A55]/35 pt-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-8 sm:mt-10 border-t border-[#C49A55]/35 pt-5">
             <p className="text-[12.5px] sm:text-[13px] text-[#F8F1E8]/85">
               © 2026 Noor Friperie
             </p>
-            <button
-              type="button"
-              onClick={openAdminPage}
-              className="text-[12.5px] sm:text-[13px] text-[#F8F1E8]/65 hover:text-[#C49A55] transition-colors whitespace-nowrap"
-            >
-              Administration
-            </button>
           </div>
         </div>
       </footer>
