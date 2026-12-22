@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { User, onAuthStateChanged, signOut } from 'firebase/auth';
 import { Heart, Menu, Search, ShoppingBag, X } from 'lucide-react';
 import {
   CATEGORIES,
@@ -12,6 +13,8 @@ import {
   formatFCFA,
 } from './data/catalog';
 import { BrandMark } from './components/BrandMark';
+import { HeroSlideshow } from './components/HeroSlideshow';
+import { BoxVideoSection } from './components/BoxVideoSection';
 import { CataloguePage } from './components/CataloguePage';
 import { ProductDetailPage } from './components/ProductDetailPage';
 import { AccountPage, CustomerAccount } from './components/AccountPage';
@@ -21,6 +24,14 @@ import { ContactPage } from './components/ContactPage';
 import { FaqPage } from './components/FaqPage';
 import { CartDrawer } from './components/CartDrawer';
 import { InfoModal } from './components/InfoModal';
+import { AdminLoginPage } from './components/AdminLoginPage';
+import { AdminDashboardPage } from './components/AdminDashboardPage';
+import { auth } from './lib/firebase';
+import {
+  checkIsAdmin,
+  createOrderInFirestore,
+  fetchFirestoreProducts,
+} from './lib/adminService';
 
 type AppPage =
   | 'home'
@@ -30,7 +41,8 @@ type AppPage =
   | 'payment'
   | 'about'
   | 'contact'
-  | 'faq';
+  | 'faq'
+  | 'admin';
 
 const CART_STORAGE_KEY = 'noor_friperie_cart_v1';
 const ORDERS_STORAGE_KEY = 'noor_friperie_orders_v1';
@@ -167,7 +179,12 @@ function SnapchatIcon() {
 }
 
 export default function App() {
-  const [page, setPage] = useState<AppPage>('home');
+  const [page, setPage] = useState<AppPage>(() => {
+    if (typeof window === 'undefined') return 'home';
+    return window.location.pathname === '/admin' || window.location.hash === '#admin'
+      ? 'admin'
+      : 'home';
+  });
   const [previousPage, setPreviousPage] = useState<'home' | 'catalogue'>('catalogue');
   const [activeCategory, setActiveCategory] = useState<Category | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -183,6 +200,47 @@ export default function App() {
   const [account, setAccount] = useState<CustomerAccount | null>(loadStoredAccount);
   const [accountFromCheckout, setAccountFromCheckout] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [catalogProducts, setCatalogProducts] = useState<Product[]>(PRODUCTS);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+
+  const showToast = useCallback((message: string) => setToast(message), []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (user) {
+        const admin = await checkIsAdmin(user);
+        setIsAdminUser(admin);
+      } else {
+        setIsAdminUser(false);
+      }
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadProducts = async () => {
+      const remoteProducts = await fetchFirestoreProducts();
+      if (active && remoteProducts.length > 0) {
+        setCatalogProducts(remoteProducts);
+      }
+    };
+    void loadProducts();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const featuredProducts = useMemo(() => {
+    const marked = catalogProducts.filter((p) => p.featured);
+    if (marked.length >= 3) return marked.slice(0, 3);
+    if (catalogProducts === PRODUCTS) return FEATURED_PRODUCTS;
+    return catalogProducts.slice(0, 3);
+  }, [catalogProducts]);
 
   useEffect(() => {
     try {
@@ -228,7 +286,28 @@ export default function App() {
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
-  const showToast = (message: string) => setToast(message);
+  const openAdminPage = () => {
+    setPage('admin');
+    setMenuOpen(false);
+    setCartOpen(false);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', '#admin');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const leaveAdminToStore = () => {
+    setPage('home');
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', window.location.pathname === '/admin' ? '/' : window.location.pathname);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleAdminSignOut = async () => {
+    await signOut(auth);
+    showToast('Déconnecté de l’administration');
+  };
 
   const goHome = () => {
     setPage('home');
@@ -306,6 +385,9 @@ export default function App() {
   const handleOrderConfirmed = (order: OrderRecord) => {
     setOrders((prev) => [order, ...prev]);
     setCart([]);
+    void createOrderInFirestore(order).catch(() => {
+      // Order remains stored locally for the customer confirmation screen
+    });
   };
 
   const openAccountPage = (fromCheckout = false) => {
@@ -371,6 +453,60 @@ export default function App() {
   const handleSocialClick = (network: string) => {
     showToast(`Retrouvez Noor Friperie sur ${network} : @noorfriperie`);
   };
+
+  // Standalone Admin Experience (matches image_6abc3bf6.png login screen + full dashboard)
+  if (page === 'admin') {
+    if (!authReady) {
+      return (
+        <div className="min-h-screen w-full bg-[#F8F1E8] flex items-center justify-center text-[14px] text-[#8E7766]">
+          Chargement…
+        </div>
+      );
+    }
+
+    if (!firebaseUser || !isAdminUser) {
+      return (
+        <>
+          <AdminLoginPage
+            onBackToStore={leaveAdminToStore}
+            accessDeniedEmail={firebaseUser && !isAdminUser ? firebaseUser.email : null}
+            onSignOutDenied={handleAdminSignOut}
+          />
+          {toast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full bg-[#3B2118] px-5 py-2.5 text-xs sm:text-sm font-medium text-[#F8F1E8] shadow-lg whitespace-nowrap"
+            >
+              {toast}
+            </div>
+          )}
+        </>
+      );
+    }
+
+    return (
+      <>
+        <AdminDashboardPage
+          adminEmail={firebaseUser.email ?? 'Admin'}
+          products={catalogProducts}
+          onProductsChanged={setCatalogProducts}
+          onBackToStore={leaveAdminToStore}
+          onSignOut={handleAdminSignOut}
+          onNotify={showToast}
+        />
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full bg-[#3B2118] px-5 py-2.5 text-xs sm:text-sm font-medium text-[#F8F1E8] shadow-lg whitespace-nowrap"
+          >
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8F1E8] text-[#3B2118]">
@@ -542,6 +678,7 @@ export default function App() {
           />
         ) : page === 'catalogue' ? (
           <CataloguePage
+            products={catalogProducts}
             activeCategory={activeCategory}
             onCategoryChange={setActiveCategory}
             searchQuery={searchQuery}
@@ -557,24 +694,36 @@ export default function App() {
             {/* Hero Sand Card */}
             <section
               aria-label="Présentation Noor Friperie"
-              className="rounded-[24px] sm:rounded-[30px] bg-[#E8D5C0] px-6 py-9 sm:px-10 sm:py-12 md:px-14 md:py-14"
+              className="rounded-[24px] sm:rounded-[30px] bg-[#E8D5C0] px-6 py-8 sm:px-9 sm:py-10 md:px-12 md:py-12"
             >
-              <div className="max-w-xl">
-                <h1 className="font-serif text-[29px] sm:text-[38px] md:text-[46px] font-bold leading-[1.15] tracking-[-0.01em] text-[#3B2118]">
-                  Votre friperie en ligne, simple et sûre
-                </h1>
-                <p className="mt-3 sm:mt-4 text-[14px] sm:text-[16px] leading-relaxed text-[#3B2118]/90">
-                  Trouvez votre pièce, commandez en un clic
-                </p>
-                <button
-                  type="button"
-                  onClick={() => openCatalogue(null)}
-                  className="mt-9 sm:mt-10 w-full sm:w-auto sm:min-w-[280px] rounded-[14px] sm:rounded-[16px] bg-[#C49A55] px-7 py-4 text-[15px] font-bold leading-none text-[#3B2118] transition-colors hover:bg-[#B38945] whitespace-nowrap"
-                >
-                  Découvrir la collection
-                </button>
+              <div className="grid grid-cols-1 md:grid-cols-12 items-center gap-6 md:gap-10">
+                <div className="md:col-span-6 lg:col-span-6">
+                  <h1 className="font-serif text-[29px] sm:text-[38px] md:text-[44px] font-bold leading-[1.15] tracking-[-0.01em] text-[#3B2118]">
+                    Votre friperie en ligne, simple et sûre
+                  </h1>
+                  <p className="mt-3 sm:mt-4 text-[14px] sm:text-[16px] leading-relaxed text-[#3B2118]/90">
+                    Trouvez votre pièce, commandez en un clic
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openCatalogue(null)}
+                    className="mt-7 sm:mt-9 w-full sm:w-auto sm:min-w-[240px] rounded-[14px] sm:rounded-[16px] bg-[#C49A55] px-7 py-4 text-[15px] font-bold leading-none text-[#3B2118] transition-colors hover:bg-[#B38945] whitespace-nowrap"
+                  >
+                    Découvrir la collection
+                  </button>
+                </div>
+
+                <div className="md:col-span-6 lg:col-span-6">
+                  <HeroSlideshow
+                    products={catalogProducts}
+                    onSelectProduct={openProductDetail}
+                  />
+                </div>
               </div>
             </section>
+
+            {/* Vidéo Box Cadeau */}
+            <BoxVideoSection />
 
             {/* Catégories */}
             <section aria-labelledby="categories-heading" className="mt-8 sm:mt-10">
@@ -617,7 +766,7 @@ export default function App() {
               </div>
 
               <div className="mt-4 sm:mt-5 grid grid-cols-3 gap-3 sm:gap-5 md:gap-7">
-                {FEATURED_PRODUCTS.map((product) => (
+                {featuredProducts.map((product) => (
                   <article key={product.id} className="group flex h-full flex-col">
                     <button
                       type="button"
@@ -629,7 +778,7 @@ export default function App() {
                           src={product.image}
                           alt={product.name}
                           referrerPolicy="no-referrer"
-                          className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+                          className="h-full w-full object-cover object-top transition-transform duration-300 ease-out group-hover:scale-[1.03]"
                         />
                       </div>
                       <h3 className="mt-2.5 sm:mt-3.5 font-sans text-[12.5px] sm:text-[15px] md:text-[16px] font-bold leading-[1.3] text-[#3B2118] group-hover:text-[#9E7638] transition-colors">
@@ -735,10 +884,17 @@ export default function App() {
             </div>
           </div>
 
-          <div className="mt-8 sm:mt-10 border-t border-[#C49A55]/35 pt-5">
+          <div className="mt-8 sm:mt-10 border-t border-[#C49A55]/35 pt-5 flex flex-wrap items-center justify-between gap-3">
             <p className="text-[12.5px] sm:text-[13px] text-[#F8F1E8]/85">
               © 2026 Noor Friperie
             </p>
+            <button
+              type="button"
+              onClick={openAdminPage}
+              className="text-[12.5px] sm:text-[13px] text-[#F8F1E8]/65 hover:text-[#C49A55] transition-colors whitespace-nowrap"
+            >
+              Administration
+            </button>
           </div>
         </div>
       </footer>

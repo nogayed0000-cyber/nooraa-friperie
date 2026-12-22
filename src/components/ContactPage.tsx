@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { CustomerAccount } from './AccountPage';
+import { createMessageInFirestore } from '../lib/adminService';
 
 interface ContactPageProps {
   customerAccount?: CustomerAccount | null;
@@ -29,7 +30,7 @@ export function ContactPage({ customerAccount, onNotify }: ContactPageProps) {
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const cleanedName = name.trim();
     const digits = phone.replace(/\D/g, '');
@@ -49,6 +50,15 @@ export function ContactPage({ customerAccount, onNotify }: ContactPageProps) {
     }
 
     setError('');
+    try {
+      await createMessageInFirestore({
+        name: cleanedName,
+        phone: `+221 ${formatSenegalPhone(digits)}`,
+        message: cleanedMessage,
+      });
+    } catch {
+      // Non-blocking fallback for user UX
+    }
     setSent(true);
     setMessage('');
     onNotify('Votre message a bien été envoyé');

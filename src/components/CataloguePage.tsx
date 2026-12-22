@@ -14,6 +14,7 @@ import {
 export type PriceFilter = 'all' | 'under-2500' | '2500-3500' | '3500-plus';
 
 interface CataloguePageProps {
+  products?: Product[];
   activeCategory: Category | null;
   onCategoryChange: (category: Category | null) => void;
   searchQuery: string;
@@ -35,6 +36,7 @@ const PRICE_OPTIONS: { value: PriceFilter; label: string }[] = [
 type OpenDropdown = 'size' | 'price' | 'condition' | null;
 
 export function CataloguePage({
+  products = PRODUCTS,
   activeCategory,
   onCategoryChange,
   searchQuery,
@@ -76,7 +78,7 @@ export function CataloguePage({
 
   const filteredProducts = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return PRODUCTS.filter((product) => {
+    return products.filter((product) => {
       if (onlyFavorites && !favorites.includes(product.id)) return false;
       if (activeCategory && product.category !== activeCategory) return false;
       if (sizeFilter !== 'all' && product.size !== sizeFilter) return false;
@@ -100,6 +102,7 @@ export function CataloguePage({
       return true;
     });
   }, [
+    products,
     activeCategory,
     conditionFilter,
     favorites,
